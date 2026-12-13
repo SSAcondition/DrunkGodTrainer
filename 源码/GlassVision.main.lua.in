@@ -1,0 +1,93 @@
+-- GlassVision: this mod does not access or change player alcohol/status.
+local ROOT = [[@@MOD_ROOT@@]]
+local enabled = true
+local watched = {}
+local busy = false
+local last_error = ''
+local tick = 0
+local function valid(object)
+    return object ~= nil and object:IsValid()
+end
+local function log(message)
+    print('[GlassVision] ' .. message .. '\n')
+end
+local function write_enabled()
+    local f = io.open(ROOT .. '/enabled.cfg', 'w')
+    if f then f:write(enabled and '1' or '0'); f:close() end
+end
+local function read_enabled()
+    local f = io.open(ROOT .. '/enabled.cfg', 'r')
+    if f then
+        local text = f:read('*a'); f:close()
+        if text == '0' then enabled = false elseif text == '1' then enabled = true end
+    end
+end
+local function quote(s)
+    return '"' .. tostring(s):gsub('\\','\\\\'):gsub('"','\\"'):gsub('\r','\\r'):gsub('\n','\\n') .. '"'
+end
+local function restore(entry)
+    local glass = entry.object
+    if not valid(glass) then return end
+    if not entry.opened then glass:CloseFromPlayer() end
+    glass.bIsKnownToPlayer = entry.known
+end
+local function update()
+    read_enabled()
+    local seen, rows = {}, {}
+    local glasses = FindAllOf('BCS_Glass') or {}
+    for _, glass in ipairs(glasses) do
+        if valid(glass) and valid(glass.DrinkData) then
+            local name = glass:GetFullName()
+            if not name:find('Default__', 1, true) and not name:find('GEN_VARIABLE', 1, true) then
+                seen[name] = true
+                local entry = watched[name]
+                if enabled then
+                    if not entry then
+                        entry = {object=glass, opened=glass.bIsOpenedToPlayer, known=glass.bIsKnownToPlayer}
+                        watched[name] = entry
+                    end
+                    if not glass.bIsOpenedToPlayer then
+                        glass:OpenToPlayer(false, nil)
+                        log('revealed ' .. name .. ' alcohol=' .. tostring(glass.DrinkData.Alcohol))
+                    end
+                elseif entry then
+                    restore(entry)
+                    watched[name] = nil
+                end
+                rows[#rows+1] = '{"object":' .. quote(name)
+                    .. ',"label":' .. quote(glass.GlassLabel:ToString())
+                    .. ',"alcohol":' .. tostring(glass.DrinkData.Alcohol)
+                    .. ',"final_alcohol":' .. tostring(glass.DrinkData.FinalAlcohol)
+                    .. ',"opened":' .. tostring(glass.bIsOpenedToPlayer) .. '}'
+            end
+        end
+    end
+    for name in pairs(watched) do if not seen[name] then watched[name] = nil end end
+    local f = io.open(ROOT .. '/status.json', 'w')
+    if f then
+        f:write('{"enabled":' .. tostring(enabled) .. ',"tick":' .. tick
+            .. ',"cups":[' .. table.concat(rows, ',') .. ']}')
+        f:close()
+    end
+end
+read_enabled()
+RegisterKeyBind(Key.F2, function()
+    enabled = not enabled
+    write_enabled()
+    log(enabled and 'ON' or 'OFF')
+end)
+LoopAsync(250, function()
+    if busy then return false end
+    busy = true
+    ExecuteInGameThread(function()
+        tick = tick + 1
+        local ok, err = pcall(update)
+        if not ok and tostring(err) ~= last_error then
+            last_error = tostring(err)
+            log('ERROR: ' .. last_error)
+        end
+        busy = false
+    end)
+    return false
+end)
+log('loaded; F2 toggles glass alcohol visibility; no player-stat modifications')

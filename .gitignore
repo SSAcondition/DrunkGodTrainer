@@ -1,0 +1,11 @@
+/game-bin.txt
+/*.exe
+/UE4SS_*.zip
+/.build/
+/dist/
+/安装缓存/
+/卸载校验缓存/
+*.log
+status.json
+enabled.cfg
+install-record.json
